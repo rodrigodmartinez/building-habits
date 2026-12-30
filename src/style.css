@@ -153,6 +153,7 @@ button.slot.done:hover, button.slot.bad:hover { background: var(--done-2); borde
 .pips i { width: 16px; height: 6px; border-radius: 2px; background: #d5dbe1; }
 .pips i.on { background: var(--done); }
 .pips i.x { background: #c4952f; }
+.pips i.lt { height: 3px; align-self: flex-end; }
 .empty { padding: 4px 0; color: var(--soft); max-width: 66ch; }
 .card > h3 + .empty { margin-top: 6px; }
 .empty .btn { margin-top: 12px; }

@@ -24,6 +24,16 @@ t('first short week (Fri-Sun) scales 3 to 2 and 7 to 3', () => { eq(W([], 3, '20
 t('7x in the short week is not early either', () => eq(W(['2027-01-01', '2027-01-02', '2027-01-03'], 7, '2027-02-01', '2026-12-28').early, false));
 t('last week (Mon-Fri) exists and is cut at Dec 31', () => { const w = W([], 3, '2027-12-31', '2027-12-27'); eq(w.last, '2027-12-31'); eq(w.target, 3); });
 
+const LW = (full, light, target = 3, today = '2027-02-01') => { const g = weekly(); g.revs[0].target = target; g.revs[0].bad = '10 minutes'; return E.trackWeek(S([g], full.map(d => ck('gym1', d, 'r')).concat(light.map(d => ck('gym1', d, 's')))), g, '2027-01-04', today); };
+t('a bad day version is one of the times of a weekly goal, at 35%', () => { const w = LW(['2027-01-04', '2027-01-10'], ['2027-01-06']); eq(w.status, 'complete'); eq(w.light, ['2027-01-06']); eq(sum(w), 118); });
+t('the early bonus is 20% of what the times really paid', () => eq(sum(LW(['2027-01-04', '2027-01-05'], ['2027-01-06'])), 118 + 24));
+t('a bad day version past the target pays 35%, not 130%', () => eq(LW(['2027-01-04', '2027-01-05', '2027-01-06'], ['2027-01-07']).lines.pop(), { date: '2027-01-07', id: 'gym1', kind: 'same', silver: 18 }));
+t('done in full wins over the bad day version on the same day', () => { const w = LW(['2027-01-04'], ['2027-01-04']); eq(w.light, []); eq(sum(w), 50); });
+t('a bad day version ahead of today does not count', () => eq(LW([], ['2027-01-06'], 3, '2027-01-05').checks, []));
+t('a bad day version stays counted after its text is removed', () => { const g = weekly(); eq(E.trackWeek(S([g], [ck('gym1', '2027-01-05', 's')]), g, '2027-01-04', '2027-02-01').checks.length, 1); });
+t('it finishes a picked day, and counts as finished in the report', () => { const s = S([weekly()], [ck('gym1', '2027-01-05', 's')], { picks: { 'personal|2027-01-05': { ids: ['gym1'], at: 1 } } }), c = compute(s, '2027-01-12'); eq(c.day.personal['2027-01-05'].done, true); eq(E.finished(c, '2027-01-04', '2027-01-10'), { fin: 1, tot: 3 }); });
+t('it travels between devices', () => { const s = S([weekly({ revs: [{ from: '2027-01-01', reward: 50, target: 3, days: [], bad: '10 minutes' }] })], [ck('gym1', '2027-01-05', 's')]), r = readImport(JSON.parse(JSON.stringify(exportData(s, 'all', '2027-01-06')))); eq(r.tasks[0].revs[0].bad, '10 minutes'); eq(r.checks['gym1|2027-01-05|s'].on, true); });
+
 const all = [1, 2, 3, 4, 5, 6, 7];
 const M = (days, checks, today, extra, r) => compute(S([must(days, {}, r)], checks, extra), today).must.read1;
 t('miss Monday -> bad day Tuesday replaces the normal one', () => { const m = M(all, [], '2027-01-05'); eq(m.org['2027-01-04'].status, 'owed'); eq(m.org['2027-01-04'].due, '2027-01-05'); eq(m.org['2027-01-05'], undefined); });

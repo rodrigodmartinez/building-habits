@@ -8,7 +8,7 @@ A habit tracker for 2027 with a personal and a professional side. It runs in the
 
 ## What it does
 
-- **Weekly goals and must-dos.** Some things you do a number of times a week, on any day. Others have their day. Each must-do can have a lighter version for bad days, so one missed day doesn't become two.
+- **Weekly goals and must-dos.** Some things you do a number of times a week, on any day. Others have their day. Both can have a lighter version for bad days, so one rough day doesn't become two.
 - **"Today is a good day if…"** Up to three things a day. Finish them and the rest is optional.
 - **Bad habits.** Count them, and the weekly limit goes down as you manage to stay within it.
 - **Tasks.** With subtasks, deadlines, reminders inside the app, and tasks that come back every week or month.

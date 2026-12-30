@@ -55,6 +55,7 @@ const earlyBonus = sum => Math.ceil(sum * 20 / 100);
 
 const ck = (id, date, kind) => id + '|' + date + '|' + kind;
 const isOn = (st, key) => !!(st.checks[key] && st.checks[key].on);
+const timeOn = (st, id, d) => isOn(st, ck(id, d, 'r')) || isOn(st, ck(id, d, 's')); // one time of a weekly goal, in full or in its bad day version
 
 function emptyState() {
   return {
@@ -147,7 +148,7 @@ function trackSide(st, space, tasks, today) {
   for (const d of DATES) {
     for (const w of walk) w.open(d);
     const rec = st.picks[space + '|' + d], ids = rec ? rec.ids.filter(id => (by.has(id) ? by.get(id).asks(d) : all.has(id))) : [];
-    const fin = d <= today && ids.length > 0 && ids.every(id => (by.has(id) ? by.get(id).done(d) : isOn(st, ck(id, d, 'r'))));
+    const fin = d <= today && ids.length > 0 && ids.every(id => (by.has(id) ? by.get(id).done(d) : timeOn(st, id, d)));
     if (ids.length) day[d] = { ids, done: fin };
     for (const w of walk) w.close(d, fin, ids.includes(w.t.id));
   }
@@ -205,17 +206,18 @@ function trackWeek(st, t, mon, today) {
   const rv = revAt(t, addDays(mon, 6)), full = rv.target;
   const target = Math.min(days.length, Math.ceil(full * days.length / 7));
   const last = days[days.length - 1];
-  const checks = days.filter(d => d <= today && isOn(st, ck(t.id, d, 'r')));
+  const checks = days.filter(d => d <= today && timeOn(st, t.id, d)), light = checks.filter(d => !isOn(st, ck(t.id, d, 'r')));
   const nth = checks[target - 1];
   const early = !!nth && nth < last; // a 7-times goal can only finish on Sunday, so it is never early
-  const lines = [];
-  checks.forEach((d, i) => {
-    if (i < target) lines.push({ date: d, id: t.id, kind: 'done', silver: rv.reward });
-    else lines.push({ date: d, id: t.id, kind: 'extra', silver: extraPay(rv.reward) });
-    if (i === target - 1 && early) lines.push({ date: d, id: t.id, kind: 'early', silver: earlyBonus(rv.reward * target) });
+  const lines = []; let paid = 0;
+  checks.forEach((d, i) => { // a bad day version is one of the times and always pays 35%, so the early bonus shrinks with it
+    const [kind, silver] = light.includes(d) ? ['same', samePay(rv.reward)] : i < target ? ['done', rv.reward] : ['extra', extraPay(rv.reward)];
+    lines.push({ date: d, id: t.id, kind, silver });
+    if (i < target) paid += silver;
+    if (i === target - 1 && early) lines.push({ date: d, id: t.id, kind: 'early', silver: earlyBonus(paid) });
   });
   const status = checks.length >= target ? 'complete' : last < today ? 'incomplete' : 'open';
-  return { mon, days, last, full, target, reward: rv.reward, checks, early, lines, status, started: days[0] <= today };
+  return { mon, days, last, full, target, reward: rv.reward, bad: rv.bad, checks, light, early, lines, status, started: days[0] <= today };
 }
 
 const FIRST_MON = mondayOf(Y0), WEEKS = [];
@@ -377,7 +379,7 @@ function ackKeys(reasons, today) {
 }
 
 /* ---------- Moving data between computers ---------- */
-const VERSION = 7; // raise it when the file gains fields, so older copies don't strip them while syncing
+const VERSION = 8; // raise it when the file gains fields, so older copies don't strip them while syncing
 const SHARED = /^ack\|(quote|heart|start)\|/; // dates only, so they may travel with either side
 function exportData(st, scope, today) {
   const c = compute(st, today);

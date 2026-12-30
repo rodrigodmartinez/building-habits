@@ -16,9 +16,10 @@ function guideParts() {
       'Some things only work on their day. When the day is already decided, you don\'t have to decide again when you\'re tired.',
       'The few things that hold everything else up, done without a debate.'],
     ['bad', 'Bad days', [
-      'Each must-do can have a bad day version: something lighter, such as 10 pages instead of 35.',
+      'Any goal can have a bad day version: something lighter, such as 10 pages instead of 35.',
       'Having a bad day? Do the lighter version on the day itself. It pays 35%, and nothing comes the next day.',
-      'Did neither? The lighter version is due the next day, in place of the usual one. It pays 10%.',
+      'On a weekly goal, the lighter version counts as one of the week\'s times. It has no set day, so nothing is ever owed.',
+      'On a must-do, if you did neither, the lighter version is due the next day, in place of the usual one. It pays 10%.',
       'Miss that too, and the original day turns red. A bad day never creates another bad day.',
       'Bad days skip Sundays and national holidays, and one that falls on a Friday can move to Monday. None goes past December 31.'],
       'One missed day is normal. Two or three in a row is how a habit fades. The lighter version is small enough to do on your worst day, so the thread doesn\'t break.',

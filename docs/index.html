@@ -174,6 +174,7 @@ button.slot.done:hover, button.slot.bad:hover { background: var(--done-2); borde
 .pips i { width: 16px; height: 6px; border-radius: 2px; background: #d5dbe1; }
 .pips i.on { background: var(--done); }
 .pips i.x { background: #c4952f; }
+.pips i.lt { height: 3px; align-self: flex-end; }
 .empty { padding: 4px 0; color: var(--soft); max-width: 66ch; }
 .card > h3 + .empty { margin-top: 6px; }
 .empty .btn { margin-top: 12px; }
@@ -720,6 +721,7 @@ const earlyBonus = sum => Math.ceil(sum * 20 / 100);
 
 const ck = (id, date, kind) => id + '|' + date + '|' + kind;
 const isOn = (st, key) => !!(st.checks[key] && st.checks[key].on);
+const timeOn = (st, id, d) => isOn(st, ck(id, d, 'r')) || isOn(st, ck(id, d, 's')); // one time of a weekly goal, in full or in its bad day version
 
 function emptyState() {
   return {
@@ -812,7 +814,7 @@ function trackSide(st, space, tasks, today) {
   for (const d of DATES) {
     for (const w of walk) w.open(d);
     const rec = st.picks[space + '|' + d], ids = rec ? rec.ids.filter(id => (by.has(id) ? by.get(id).asks(d) : all.has(id))) : [];
-    const fin = d <= today && ids.length > 0 && ids.every(id => (by.has(id) ? by.get(id).done(d) : isOn(st, ck(id, d, 'r'))));
+    const fin = d <= today && ids.length > 0 && ids.every(id => (by.has(id) ? by.get(id).done(d) : timeOn(st, id, d)));
     if (ids.length) day[d] = { ids, done: fin };
     for (const w of walk) w.close(d, fin, ids.includes(w.t.id));
   }
@@ -870,17 +872,18 @@ function trackWeek(st, t, mon, today) {
   const rv = revAt(t, addDays(mon, 6)), full = rv.target;
   const target = Math.min(days.length, Math.ceil(full * days.length / 7));
   const last = days[days.length - 1];
-  const checks = days.filter(d => d <= today && isOn(st, ck(t.id, d, 'r')));
+  const checks = days.filter(d => d <= today && timeOn(st, t.id, d)), light = checks.filter(d => !isOn(st, ck(t.id, d, 'r')));
   const nth = checks[target - 1];
   const early = !!nth && nth < last; // a 7-times goal can only finish on Sunday, so it is never early
-  const lines = [];
-  checks.forEach((d, i) => {
-    if (i < target) lines.push({ date: d, id: t.id, kind: 'done', silver: rv.reward });
-    else lines.push({ date: d, id: t.id, kind: 'extra', silver: extraPay(rv.reward) });
-    if (i === target - 1 && early) lines.push({ date: d, id: t.id, kind: 'early', silver: earlyBonus(rv.reward * target) });
+  const lines = []; let paid = 0;
+  checks.forEach((d, i) => { // a bad day version is one of the times and always pays 35%, so the early bonus shrinks with it
+    const [kind, silver] = light.includes(d) ? ['same', samePay(rv.reward)] : i < target ? ['done', rv.reward] : ['extra', extraPay(rv.reward)];
+    lines.push({ date: d, id: t.id, kind, silver });
+    if (i < target) paid += silver;
+    if (i === target - 1 && early) lines.push({ date: d, id: t.id, kind: 'early', silver: earlyBonus(paid) });
   });
   const status = checks.length >= target ? 'complete' : last < today ? 'incomplete' : 'open';
-  return { mon, days, last, full, target, reward: rv.reward, checks, early, lines, status, started: days[0] <= today };
+  return { mon, days, last, full, target, reward: rv.reward, bad: rv.bad, checks, light, early, lines, status, started: days[0] <= today };
 }
 
 const FIRST_MON = mondayOf(Y0), WEEKS = [];
@@ -1042,7 +1045,7 @@ function ackKeys(reasons, today) {
 }
 
 /* ---------- Moving data between computers ---------- */
-const VERSION = 7; // raise it when the file gains fields, so older copies don't strip them while syncing
+const VERSION = 8; // raise it when the file gains fields, so older copies don't strip them while syncing
 const SHARED = /^ack\|(quote|heart|start)\|/; // dates only, so they may travel with either side
 function exportData(st, scope, today) {
   const c = compute(st, today);
@@ -1305,9 +1308,10 @@ function guideParts() {
       'Some things only work on their day. When the day is already decided, you don\'t have to decide again when you\'re tired.',
       'The few things that hold everything else up, done without a debate.'],
     ['bad', 'Bad days', [
-      'Each must-do can have a bad day version: something lighter, such as 10 pages instead of 35.',
+      'Any goal can have a bad day version: something lighter, such as 10 pages instead of 35.',
       'Having a bad day? Do the lighter version on the day itself. It pays 35%, and nothing comes the next day.',
-      'Did neither? The lighter version is due the next day, in place of the usual one. It pays 10%.',
+      'On a weekly goal, the lighter version counts as one of the week\'s times. It has no set day, so nothing is ever owed.',
+      'On a must-do, if you did neither, the lighter version is due the next day, in place of the usual one. It pays 10%.',
       'Miss that too, and the original day turns red. A bad day never creates another bad day.',
       'Bad days skip Sundays and national holidays, and one that falls on a Friday can move to Monday. None goes past December 31.'],
       'One missed day is normal. Two or three in a row is how a habit fades. The lighter version is small enough to do on your worst day, so the thread doesn\'t break.',
@@ -1507,7 +1511,7 @@ function dayItems(d, space = ui.space) {
       const w = c.week[t.id][mondayOf(d)];
       if (!w || !w.days.includes(d)) continue;
       const p = state.plans[t.id + '|' + d];
-      out.push({ kind: 'week', t, w, checked: w.checks.includes(d), planned: !!(p && p.on) });
+      out.push({ kind: 'week', t, w, checked: w.checks.includes(d), light: w.light.includes(d), planned: !!(p && p.on) });
     } else {
       const m = c.must[t.id];
       for (const o of m.due[d] || []) out.push({ kind: 'bad', t, origin: o, x: m.org[o] });
@@ -1591,8 +1595,9 @@ function rowBad({ t, x, origin }, d, o = {}) {
     <div><div class="t">${esc(x.bad)}</div><div class="s ${done ? 'done' : lost ? '' : 'owed'}">Bad day version of ${esc(t.name)}, missed on ${dShort(origin)}${lost ? '. Not done' : ''}</div></div>
     <div class="r">${lost ? '' : amt(badPay(x.reward), done ? '+' : '')}</div>${acts.length ? `<div class="acts">${acts.join('')}</div>` : ''}</li>`;
 }
-const pipBar = w => Array.from({ length: Math.max(w.target, w.checks.length) }, (_, i) => `<i class="${i < w.checks.length ? (i >= w.target ? 'x' : 'on') : ''}"></i>`).join('');
-function rowWeek({ t, w, checked, planned }, d, o = {}) {
+const pipBar = w => Array.from({ length: Math.max(w.target, w.checks.length) }, (_, i) => `<i class="${i < w.checks.length ? (i >= w.target ? 'x' : 'on') + (w.light.includes(w.checks[i]) ? ' lt' : '') : ''}"></i>`).join('');
+const onBad = w => (w.light.length ? `, ${w.light.length} on a bad day` : '');
+function rowWeek({ t, w, checked, light, planned }, d, o = {}) {
   const n = w.checks.length, got = earnedOn(d, t.id).reduce((a, l) => a + l.silver, 0);
   const pips = pipBar(w);
   let text = `${n} of ${w.target} this week`;
@@ -1601,9 +1606,12 @@ function rowWeek({ t, w, checked, planned }, d, o = {}) {
   else if (w.status === 'excused') text = `Excused: ${n} of ${w.target}, and your finished days covered the other ${w.covered}`;
   else if (w.early) text += ', finished early';
   if (n > w.target) text += `, ${plural(n - w.target, 'extra')}`;
-  const more = (planned && !checked && d >= today() ? `<span class="soft pl">Planned for this day</span><button class="link" data-act="unplan" data-id="${esc(t.id)}" data-date="${d}">Remove from this day</button>` : '') + (o.tools || ''), acts = more ? `<div class="acts">${more}</div>` : '';
-  return `<li class="row ${o.opt && !checked ? 'opt' : ''}">${slot(t.id, d, 'r', checked ? 'done' : planned ? 'plan' : 'free', checked ? G.done : '', `${t.name}, ${dShort(d)}: ${checked ? 'done, click to undo' : 'mark as done'}`)}${ico(t.icon)}
-    <div><div class="t">${esc(t.name)}</div>${t.note ? `<div class="s">${esc(t.note)}</div>` : ''}<div class="s ${w.status === 'incomplete' ? 'missed' : w.status === 'complete' ? 'done' : ''}"><span class="pips" aria-hidden="true">${pips}</span>${text}</div></div>
+  text += onBad(w);
+  const offer = w.bad && !checked && n < w.target, same = words => `<button class="link" data-act="check" data-id="${esc(t.id)}" data-date="${d}" data-kind="s">${words}</button>`;
+  const lighter = light ? 'Bad day version done on the day' : offer ? 'Bad day version: ' + w.bad : '', lightAct = light ? same('Undo') : !offer || d > today() ? '' : same(d === today() ? `Bad day? Do that instead, for ${esc(say(samePay(w.reward)))}` : 'I did the bad day version that day');
+  const more = lightAct + (planned && !checked && d >= today() ? `<span class="soft pl">Planned for this day</span><button class="link" data-act="unplan" data-id="${esc(t.id)}" data-date="${d}">Remove from this day</button>` : '') + (o.tools || ''), acts = more ? `<div class="acts">${more}</div>` : '';
+  return `<li class="row ${o.opt && !checked ? 'opt' : ''}">${slot(t.id, d, 'r', light ? 'bad' : checked ? 'done' : planned ? 'plan' : 'free', checked ? G.done : '', `${t.name}, ${dShort(d)}: ${light ? 'bad day version done, click if you did it in full' : checked ? 'done, click to undo' : 'mark as done'}`)}${ico(t.icon)}
+    <div><div class="t">${esc(t.name)}</div>${t.note ? `<div class="s">${esc(t.note)}</div>` : ''}<div class="s ${w.status === 'incomplete' ? 'missed' : w.status === 'complete' ? 'done' : ''}"><span class="pips" aria-hidden="true">${pips}</span>${text}</div>${lighter ? `<div class="s ${light ? 'done' : ''}">${esc(lighter)}</div>` : ''}</div>
     <div class="r">${checked ? amt(got, '+') : amt(n >= w.target ? extraPay(w.reward) : w.reward)}</div>${acts}</li>`;
 }
 const money = (name, v = 0) => {
@@ -1635,7 +1643,7 @@ function picksOf(d, sp = ui.space) {
   const c = C(), auto = autoPicks(state, c, sp, d), rec = state.picks[sp + '|' + d], kept = rec ? rec.ids.filter(id => auto.pool.includes(id)) : [];
   return { ...auto, ids: kept.length ? kept : auto.ids, saved: kept.length > 0 };
 }
-const pickDone = (id, d) => (task(id).type === 'weekly' ? isOn(state, ck(id, d, 'r')) : C().must[id].done(d));
+const pickDone = (id, d) => (task(id).type === 'weekly' ? timeOn(state, id, d) : C().must[id].done(d));
 const savePicks = (sp, d, ids) => { const k = sp + '|' + d, o = state.picks[k]; state.picks[k] = { ids, at: Math.max(Date.now(), (o ? o.at : 0) + 1) }; };
 /* The three are fixed by the first check of the day, so what you do later can't change them. */
 function keepPicks(sp, d) { const p = picksOf(d, sp); if (!p.saved && p.ids.length) savePicks(sp, d, p.ids); }
@@ -1720,12 +1728,13 @@ function weekSide(mon) {
   const passes = mon <= now && (fins || running) ? `<div class="sec"><h3>${plural(fins, 'finished day')}</h3><p class="soft">${!fins ? 'Finish the three things on the Day page and that day counts here.' : !weekly.length ? 'Each one closed the day.' : cov ? `They covered ${plural(cov, 'missing time')} of your weekly goals.` : running ? `On Sunday ${fins === 1 ? 'it can cover one missing time' : `they can cover up to ${fins} missing times`} of your weekly goals, at most half of each goal.` : 'Your weekly goals needed no cover.'}</p></div>` : '';
   const wish = rv && rv.change ? `<div class="sec"><h3>You wanted to change</h3><p>${esc(rv.change)}</p></div>` : '';
   if (!running) return mon > now ? (fun ? `<aside class="card side">${fun}</aside>` : '') : `<aside class="card side"><div class="sec">${total.replace('class="sum"', 'style="font-weight:700"')}</div>${passes}${wish}${fun}</aside>`;
+  const lightLink = (t, x) => `<button class="link sub" data-act="check" data-id="${esc(t.id)}" data-date="${now}" data-kind="s" title="${esc(x.bad)}" aria-label="${esc(`Do the bad day version of ${t.name}: ${x.bad}`)}">Bad day version, ${esc(say(samePay(x.reward)))}</button>`;
   const items = dayItems(now), urgent = items.filter(i => i.kind === 'bad' && i.x.status === 'owed'), todo = items.filter(i => i.kind === 'reg' && i.x.status === 'todo');
-  const open = items.filter(i => i.kind === 'week').map(({ t, w }) => [t, w.checks.length < w.target ? `${w.target - w.checks.length} to go` : w.full < 7 && w.checks.length < w.days.length ? 'extra pays 130%' : '']).filter(x => x[1]);
+  const open = items.filter(i => i.kind === 'week').map(({ t, w, checked }) => [t, w.checks.length < w.target ? `${w.target - w.checks.length} to go` : w.full < 7 && w.checks.length < w.days.length ? 'extra pays 130%' : '', w.bad && !checked && w.checks.length < w.target ? w : null]).filter(x => x[1]);
   return `<aside class="card side"><div class="sec"><div class="h">${dLong(now)}</div>
     ${urgent.map(({ t, x, origin }) => { const to = canPostpone(origin, x); return `<div class="urgent"><div class="t"><span>${esc(x.bad)}</span>${amt(badPay(x.reward))}</div><p>Bad day version of ${esc(t.name)}, missed on ${WD[wd(origin) - 1]}</p><div class="foot"><button class="btn main" data-act="check" data-id="${esc(t.id)}" data-date="${origin}" data-kind="b" aria-label="Mark as done: ${esc(x.bad)}">Mark as done</button>${to ? `<button class="btn warn" data-act="postpone" data-id="${esc(t.id)}" data-date="${origin}">Move to ${WD[wd(to) - 1]}</button>` : ''}</div></div>`; }).join('')}
-    ${todo.length ? `<ul class="lines">${todo.map(({ t, x }) => `<li><span>${esc(t.name)}${x.bad ? `<button class="link sub" data-act="check" data-id="${esc(t.id)}" data-date="${now}" data-kind="s" title="${esc(x.bad)}" aria-label="${esc(`Do the bad day version of ${t.name}: ${x.bad}`)}">Bad day version, ${esc(say(samePay(x.reward)))}</button>` : ''}</span>${amt(x.reward)}</li>`).join('')}</ul>` : urgent.length ? '' : `<p class="soft">${items.some(i => i.kind !== 'week') ? 'Nothing left to do today.' : 'Nothing is due today.'}</p>`}${finDay(now) ? `<p class="finline">${FLAG}You're done for today. The rest is optional.</p>` : ''}</div>
-    ${open.length ? `<div class="sec"><h3>Still open this week</h3><ul class="lines">${open.map(([t, w]) => `<li><span>${esc(t.name)}</span><span class="soft">${w}</span></li>`).join('')}</ul></div>` : ''}${passes}${wish}${fun}${total}</aside>`;
+    ${todo.length ? `<ul class="lines">${todo.map(({ t, x }) => `<li><span>${esc(t.name)}${x.bad ? lightLink(t, x) : ''}</span>${amt(x.reward)}</li>`).join('')}</ul>` : urgent.length ? '' : `<p class="soft">${items.some(i => i.kind !== 'week') ? 'Nothing left to do today.' : 'Nothing is due today.'}</p>`}${finDay(now) ? `<p class="finline">${FLAG}You're done for today. The rest is optional.</p>` : ''}</div>
+    ${open.length ? `<div class="sec"><h3>Still open this week</h3><ul class="lines">${open.map(([t, words, w]) => `<li><span>${esc(t.name)}${w ? lightLink(t, w) : ''}</span><span class="soft">${words}</span></li>`).join('')}</ul></div>` : ''}${passes}${wish}${fun}${total}</aside>`;
 }
 function viewWeek() {
   const mon = mondayOf(ui.date), sun = addDays(mon, 6), days = Array.from({ length: 7 }, (_, i) => addDays(mon, i)), c = C(), now = today();
@@ -1753,11 +1762,11 @@ function viewWeek() {
   const rowW = t => {
     const w = c.week[t.id][mon], n = w.checks.length;
     const st = w.status === 'complete' ? (w.early ? 'Early finish, +20%' : 'Complete') : w.status === 'incomplete' ? `Incomplete, ${n} of ${w.target}` : w.status === 'excused' ? `Excused, ${n} of ${w.target}` : `${n} of ${w.target}`;
-    return `<tr>${head(t, w.target < w.full ? `${plural(w.target, 'time')}, short week` : `${plural(w.target, 'time')} a week`)}${days.map(d => {
+    return `<tr>${head(t, w.target < w.full ? `${plural(w.target, 'time')}, short week` : `${plural(w.target, 'time')} a week` + (w.bad ? `. Bad day: ${w.bad}` : ''))}${days.map(d => {
       if (!w.days.includes(d)) return '<td></td>';
-      const on = w.checks.includes(d), p = state.plans[t.id + '|' + d];
-      return `<td>${slot(t.id, d, 'r', on ? 'done' : p && p.on ? 'plan' : 'free', on ? G.done : '', `${t.name}, ${dShort(d)}: ${on ? 'done' : p && p.on ? 'planned' : 'not done'}`)}</td>`;
-    }).join('')}<td>${pay(t)}<div class="pips" aria-hidden="true" style="margin-right:0;display:flex;justify-content:flex-end">${pipBar(w)}</div><div class="st ${w.status}">${st}</div></td></tr>`;
+      const on = w.checks.includes(d), lt = w.light.includes(d), p = state.plans[t.id + '|' + d];
+      return `<td>${slot(t.id, d, 'r', lt ? 'bad' : on ? 'done' : p && p.on ? 'plan' : 'free', on ? G.done : '', `${t.name}, ${dShort(d)}: ${lt ? 'bad day version done on the day' : on ? 'done' : p && p.on ? 'planned' : 'not done'}`)}</td>`;
+    }).join('')}<td>${pay(t)}<div class="pips" aria-hidden="true" style="margin-right:0;display:flex;justify-content:flex-end">${pipBar(w)}</div><div class="st ${w.status}">${st}${onBad(w)}</div></td></tr>`;
   };
   const rowH = h => {
     const w = c.habit[h.id].weeks[mon], prev = c.habit[h.id].weeks[addDays(mon, -7)];
@@ -1775,7 +1784,7 @@ const RANK = { joy: -1, dueover: -.5, missed: 0, due: .5, badnow: 1, owed: 2, to
 function monthChips(d) {
   const out = joysIn(d, d).map(j => ['joy', STAR, j.name]);
   for (const i of dayItems(d)) {
-    if (i.kind === 'week') { if (i.checked) out.push(['done', G.done, i.t.name]); else if (i.planned && d >= today()) out.push(['plan', G.dot, i.t.name]); }
+    if (i.kind === 'week') { if (i.checked) out.push([i.light ? 'bad' : 'done', G.done, i.t.name]); else if (i.planned && d >= today()) out.push(['plan', G.dot, i.t.name]); }
     else if (i.kind === 'bad') { if (i.x.status === 'owed') out.push(['owed', G.loop, 'Bad day: ' + i.t.name, 'badnow']); else if (i.x.status === 'bad') out.push(['done', G.done, 'Bad day: ' + i.t.name]); }
     else {
       const s = i.x.status;
@@ -1804,7 +1813,7 @@ function viewMonth() {
           if (t.type === 'habit') { const n = runsOn(t, d) && d <= now ? tallyOn(t.id, d) : 0; if (n) bl.push(['count', '', `${n}× ${t.name}`, cap(times(n))]); }
           else if (t.type === 'weekly') {
             const w = c.week[t.id][mon], p = state.plans[t.id + '|' + d];
-            if (w && w.checks.includes(d)) bl.push(['done', G.done, t.name, 'Done']); else if (w && p && p.on && d >= now) bl.push(['plan', G.dot, t.name, 'Planned']);
+            if (w && w.checks.includes(d)) bl.push(w.light.includes(d) ? ['bad', G.bad, t.name, 'Done on bad day'] : ['done', G.done, t.name, 'Done']); else if (w && p && p.on && d >= now) bl.push(['plan', G.dot, t.name, 'Planned']);
           } else {
             const mm = c.must[t.id], x = mm.org[d];
             for (const o of mm.due[d] || []) { const s = mm.org[o].status; if (s === 'owed') bl.push(['owed', G.loop, t.name, 'Bad day due']); else if (solo) bl.push(['open', G.loop, t.name, `Bad day for ${dShort(o).slice(5)}`]); }
@@ -1868,7 +1877,7 @@ function viewGoals() {
       stat = a + b ? `<span class="good">${plural(a, 'week')} met</span>, <span class="${b ? 'lost' : 'zero'}">${b} over</span>` : '';
     } else if (t.type === 'weekly') {
       const ws = Object.values(c.week[t.id]), a = ws.filter(w => w.status === 'complete').length, b = ws.filter(w => w.status === 'incomplete').length;
-      rule = `${plural(r.target, 'time')} a week`; stat = a + b ? `<span class="good">${plural(a, 'week')} complete</span>, <span class="lost">${b} incomplete</span>` : '';
+      rule = `${plural(r.target, 'time')} a week${r.bad ? `. Bad day: ${r.bad}` : ''}`; stat = a + b ? `<span class="good">${plural(a, 'week')} complete</span>, <span class="lost">${b} incomplete</span>` : '';
       const e = ws.filter(w => w.status === 'excused').length; if (e) stat += `${stat ? ', ' : ''}<span class="zero">${e} excused</span>`;
     } else {
       const n = { done: 0, bad: 0, missed: 0, excused: 0 };
@@ -1937,7 +1946,7 @@ function goalRows(mon) {
     const got = c.lines.filter(l => l.id === t.id && l.date >= mon && l.date <= sun).reduce((a, l) => a + l.silver, 0);
     if (t.type === 'weekly') {
       const w = c.week[t.id][mon], p = c.week[t.id][addDays(mon, -7)]; if (!w) continue;
-      out.push([t, `${w.checks.length} of ${w.target}`, p ? `${p.checks.length} of ${p.target}` : '', w.status === 'complete' ? ['met', w.early ? 'Finished early' : 'Complete'] : w.status === 'excused' ? ['excused', 'Excused'] : w.status === 'incomplete' ? ['over', `${w.target - w.checks.length} short`] : ['open', `${w.target - w.checks.length} to go`], got]);
+      out.push([t, `${w.checks.length} of ${w.target}`, p ? `${p.checks.length} of ${p.target}` : '', w.status === 'complete' ? ['met', (w.early ? 'Finished early' : 'Complete') + onBad(w)] : w.status === 'excused' ? ['excused', 'Excused'] : w.status === 'incomplete' ? ['over', `${w.target - w.checks.length} short`] : ['open', `${w.target - w.checks.length} to go`], got]);
     } else {
       const n = must(t, mon), p = must(t, addDays(mon, -7)); if (!n.tot && !n.excused) continue;
       out.push([t, n.tot ? `${n.done + n.bad} of ${n.tot}` : 'Excused', p.tot ? `${p.done + p.bad} of ${p.tot}` : '', !n.tot ? ['excused', `${n.excused} excused`] : n.missed ? ['over', `${n.missed} missed`] : n.owed ? ['full', 'Bad day still open'] : ['met', (n.bad ? `All done, ${n.bad} on a bad day` : 'All done') + (n.excused ? `, ${n.excused} excused` : '')], got]);
@@ -2085,7 +2094,7 @@ function taskDlg(t) {
     <fieldset class="f" data-for="must"><legend>Which days?</legend><div class="pick">${WD.map((w, i) => `<label><input type="checkbox" name="days" value="${i + 1}" ${r.days.includes(i + 1) ? 'checked' : ''} aria-label="${w}"><span class="o">${w.slice(0, 3)}</span></label>`).join('')}</div><small>Pick none to place it by hand, by clicking days on the calendar.</small></fieldset>
     <label class="check" data-for="must"><input type="checkbox" name="skipHol" ${r.skipHol ? 'checked' : ''}><span>Not on national holidays</span></label>
     ${type === 'once' ? `<label class="f"><span>Day</span><input type="date" name="date" min="${minS(t.date, now)}" max="${Y1}" value="${t.date}"></label>` : ''}
-    <label class="f" data-for="must once"><span>Bad day version</span><input type="text" name="bad" maxlength="160" value="${esc(r.bad)}" placeholder="Something lighter, such as: read 10 pages" autocomplete="off"><small>Due the day after a miss, instead of the usual one. Leave it empty and a miss counts as a loss right away.</small></label>
+    <label class="f"><span>Bad day version (optional)</span><input type="text" name="bad" maxlength="160" value="${esc(r.bad)}" placeholder="Something lighter, such as: read 10 pages" autocomplete="off"><small data-for="weekly">For a rough day. It counts as one of the week's times and pays 35%.</small><small data-for="must once">Done on the day itself, it pays 35%. After a miss, it is due the next day and pays 10%. Leave it empty and a miss counts as a loss right away.</small></label>
     <fieldset class="f"><legend>Pays each time</legend>${money('pay', r.reward)}</fieldset>
     ${type !== 'once' ? `<label class="f" ${begun ? 'hidden' : ''}><span>Starts on</span><input type="date" name="start" min="${now}" max="${Y1}" value="${t ? t.start : now}"></label>` : ''}
     <ul class="pay" id="paybox"></ul>
@@ -2099,12 +2108,12 @@ function syncTask() {
   const f = $('form[data-form=task]'); if (!f) return;
   const type = f.elements.type.value;
   $$('[data-for]', f).forEach(e => { e.hidden = !e.dataset.for.split(' ').includes(type); });
-  const p = readMoney(f, 'pay'), box = $('#paybox'), n = +(f.elements.target.value || 1);
+  const p = readMoney(f, 'pay'), box = $('#paybox'), n = +(f.elements.target.value || 1), light = !!f.elements.bad.value.trim();
   const li = (a, v) => `<li><span>${a}</span>${amt(v)}</li>`;
   if (!p) { box.innerHTML = '<li class="soft">Set the pay to see what each result is worth.</li>'; return; }
   box.innerHTML = type === 'weekly'
-    ? li(`${plural(n, 'time')} in the week`, p * n) + (n < 7 ? li('Finished before Sunday', p * n + earlyBonus(p * n)) + li('Each extra after that', extraPay(p)) : '<li class="soft">Every day is needed, so there is no early bonus and there are no extras.</li>')
-    : li('Done on its day', p) + (f.elements.bad.value.trim() ? li('Bad day version', badPay(p)) : '');
+    ? li(`${plural(n, 'time')} in the week`, p * n) + (light ? li('Each bad day version', samePay(p)) : '') + (n < 7 ? li('Finished before Sunday', p * n + earlyBonus(p * n)) + li('Each extra after that', extraPay(p)) : '<li class="soft">Every day is needed, so there is no early bonus and there are no extras.</li>')
+    : li('Done on its day', p) + (light ? li('Bad day version, on the day', samePay(p)) + li('Bad day version, the day after', badPay(p)) : '');
 }
 function habitDlg(h) {
   const r = h ? h.revs[h.revs.length - 1] : { reward: 0, cut: { kind: 'n', value: 1 }, base: null }, space = h ? h.space : ui.space, now = clampDate(today()), begun = h && h.start <= today() && today() >= Y0, ended = h && h.end && h.end < now;
@@ -2351,8 +2360,8 @@ function demoState() {
   const add = (type, space, name, icon, note, r) => { const t = { id: 'demo' + s.tasks.length + 'x', type, space, name, icon, note, start: Y0, end: null, date: null, revs: [{ from: Y0, reward: 50, target: 3, days: [], bad: '', skipHol: false, ...r }], createdAt: 1, updatedAt: 1, deleted: false }; s.tasks.push(t); return t; };
   add('must', 'personal', 'Reading', 'book', '35 pages', { reward: 40, days: [1, 2, 3, 4, 5, 6, 7], bad: 'Read 10 pages' });
   add('must', 'personal', 'Clean the kitchen', 'broom', '', { reward: 30, days: [2, 5], bad: 'Only wash the dishes' });
-  add('weekly', 'personal', 'Play the guitar', 'headphones', '', { reward: 50, target: 3 });
-  add('weekly', 'personal', 'Practice English', 'globe', '20 minutes', { reward: 25, target: 5 });
+  add('weekly', 'personal', 'Play the guitar', 'headphones', '', { reward: 50, target: 3, bad: 'Play one song' });
+  add('weekly', 'personal', 'Practice English', 'globe', '20 minutes', { reward: 25, target: 5, bad: 'Review ten words' });
   add('must', 'professional', 'Check the backups', 'server', '', { reward: 60, days: [1, 2, 3, 4, 5], bad: 'Check only the main server', skipHol: true });
   add('must', 'professional', 'Weekly report', 'chart', '', { reward: 150, days: [5], bad: 'Send the three main numbers', skipHol: true });
   add('weekly', 'professional', 'Empty the inbox', 'mail', '', { reward: 30, target: 4 });
@@ -2368,7 +2377,7 @@ function demoState() {
     const ids = s.tasks.filter(t => { if (t.space !== sp || t.type === 'weekly') return false; const m = trackMust(s, t, '2027-03-19'); return m.org[d] || m.due[d]; }).map(t => t.id);
     if (ids.length) s.picks[sp + '|' + d] = { ids, at: 1 };
   }
-  const [read, kitchen, guitar] = s.tasks; s.picks['personal|2027-03-16'] = { ids: [read.id, guitar.id], at: 1 };
+  const [read, kitchen, guitar, english] = s.tasks; delete s.checks[ck(english.id, '2027-03-17', 'r')]; put(english, '2027-03-17', 's'); s.picks['personal|2027-03-16'] = { ids: [read.id, guitar.id], at: 1 };
   for (const d of ['2027-03-15', '2027-03-16', '2027-03-17']) put(read, d, 'r');
   put(guitar, '2027-03-16', 'r'); delete s.checks[ck(kitchen.id, '2027-03-16', 'r')]; put(kitchen, '2027-03-12', 'r');
   s.plans[guitar.id + '|2027-03-19'] = { on: true, at: 1 }; delete s.checks[ck(guitar.id, '2027-03-18', 'r')];
@@ -2550,7 +2559,7 @@ const FORM = {
     if (!name) { bad('Give the goal a name.'); return v.name.focus(); }
     if (!reward) { bad('Set how much it pays, at least 1 silver.'); return v.pay_s.focus(); }
     const old = dlg.id && task(dlg.id), now = clampDate(today());
-    const rev = { reward, target: type === 'weekly' ? +v.target.value : 1, days: type === 'must' ? $$('input[name=days]:checked', f).map(i => +i.value) : [], bad: type === 'weekly' ? '' : v.bad.value.trim(), skipHol: type === 'must' && v.skipHol.checked };
+    const rev = { reward, target: type === 'weekly' ? +v.target.value : 1, days: type === 'must' ? $$('input[name=days]:checked', f).map(i => +i.value) : [], bad: v.bad.value.trim(), skipHol: type === 'must' && v.skipHol.checked };
     const base = { name, note: v.note.value.trim(), space: $('input[name=space]:checked', f).value, icon: readIcon(f, 'star') };
     if (type === 'once') {
       const d = v.date.value; if (!isDate(d) || d < Y0 || d > Y1) { bad('Pick a day in 2027.'); return v.date.focus(); }

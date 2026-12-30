@@ -26,7 +26,7 @@ async def side(g,which):
 async def goal(g,name,pay,type='weekly',target=3,days=(),bad='',pro=False):
     await tab(g,'goals'); await g.click('.bar [data-act=new]')
     if type=='must': await g.check('[name=type][value=must]',force=True)
-    ok(await g.is_visible('[name=bad]')==(type=='must'),f'{name}: creator shows only {type} fields')
+    ok(await g.is_visible('[name=skipHol]')==(type=='must'),f'{name}: creator shows only {type} fields')
     await g.fill('[name=name]',name); await g.fill('#dlg [name=pay_s]',str(pay))
     if type=='weekly': await g.check(f'[name=target][value="{target}"]',force=True)
     for d in days: await g.check(f'[name=days][value="{d}"]',force=True)
