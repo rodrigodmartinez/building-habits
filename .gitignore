@@ -1,0 +1,5 @@
+out/
+shots/
+node_modules/
+__pycache__/
+quotes*.json

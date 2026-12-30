@@ -1,0 +1,7 @@
+{
+  "name": "building-habits",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": { "build": "node build.mjs", "test": "node tests/rules.js" }
+}
